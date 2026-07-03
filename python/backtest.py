@@ -25,6 +25,12 @@ def run(
     hi = n if hi is None else hi
     comm = params.get("commission", 0.0005)
     slip = params.get("slippage", 0.0003)
+    # Pessimistic post-only entries: a signal at bar i places a limit at
+    # close[i]; it fills during bar i+1 only if price trades STRICTLY through
+    # the limit (touch is not enough), else it is cancelled. Entry pays
+    # maker_commission and no slippage; exits stay taker (stops are market).
+    maker_entry = params.get("maker_entry", False)
+    maker_comm = params.get("maker_commission", 0.0002)
     risk_pct = params.get("risk_pct", 1.0)
     equity0 = params.get("equity", 10000.0)
     conservative_trail = params.get("conservative_trail", True)
@@ -43,6 +49,8 @@ def run(
     current_day_start_equity = equity0
     current_day = time_arr[0] // 86400 if len(time_arr) > 0 else 0
 
+    pending = None  # unfilled maker limit order from the previous bar
+
     for i in range(max(1, lo), hi):
         price = close[i]
         bar_day = time_arr[i] // 86400 if len(time_arr) > i else 0
@@ -50,6 +58,32 @@ def run(
         if bar_day != current_day:
             current_day = bar_day
             current_day_start_equity = equity
+
+        # ---- try to fill a pending maker limit (1-bar time-in-force) ----
+        # Placed before position management so a fill this bar is immediately
+        # subject to this bar's stop check — the pessimistic ordering.
+        if pending is not None:
+            if pos is None and i >= cooldown_until:
+                d = pending["dir"]
+                limit = pending["limit"]
+                through = low[i] < limit if d == 1 else high[i] > limit
+                if through:
+                    sd = pending["sd"]
+                    qty = (equity * risk_pct / 100.0) / sd
+                    equity -= limit * qty * maker_comm
+                    pos = {
+                        "dir": d,
+                        "entry": limit,
+                        "entry_eff": limit,
+                        "qty": qty,
+                        "stop": limit - sd * d,
+                        "i_in": i,
+                    }
+                    if pending.get("tp"):
+                        pos["tp"] = limit + pending["tp"] * d
+                    if pending.get("trail"):
+                        pos["trail_dist"] = pending["trail"]
+            pending = None
 
         # ---- manage an open position ----
         if pos is not None:
@@ -117,21 +151,30 @@ def run(
         ):
             d = entry[i]
             sd = stop_dist[i]
-            qty = (equity * risk_pct / 100.0) / sd
-            entry_eff = price * (1 + slip * d)
-            equity -= entry_eff * qty * comm  # entry commission
-            pos = {
-                "dir": d,
-                "entry": price,
-                "entry_eff": entry_eff,
-                "qty": qty,
-                "stop": price - sd * d,
-                "i_in": i,
-            }
-            if tp_dist[i]:
-                pos["tp"] = price + tp_dist[i] * d
-            if trail_dist[i]:
-                pos["trail_dist"] = trail_dist[i]
+            if maker_entry:
+                pending = {
+                    "dir": d,
+                    "limit": price,
+                    "sd": sd,
+                    "tp": tp_dist[i],
+                    "trail": trail_dist[i],
+                }
+            else:
+                qty = (equity * risk_pct / 100.0) / sd
+                entry_eff = price * (1 + slip * d)
+                equity -= entry_eff * qty * comm  # entry commission
+                pos = {
+                    "dir": d,
+                    "entry": price,
+                    "entry_eff": entry_eff,
+                    "qty": qty,
+                    "stop": price - sd * d,
+                    "i_in": i,
+                }
+                if tp_dist[i]:
+                    pos["tp"] = price + tp_dist[i] * d
+                if trail_dist[i]:
+                    pos["trail_dist"] = trail_dist[i]
         curve.append(equity)
 
     return {"trades": trades, "curve": curve, "equity": equity, "equity0": equity0}

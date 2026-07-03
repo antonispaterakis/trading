@@ -65,6 +65,8 @@ def walk_forward(
     test: int = 300,
     bars_per_year: float = 8760,
     objective: str = "sharpe",
+    use_hmm: bool = False,
+    min_regime_share: float = 0.15,
 ) -> List[Dict]:
     n = len(data["close"])
     segments: List[Dict] = []
@@ -85,6 +87,50 @@ def walk_forward(
         if best is not None:
             _, bp, _ = best
             sig = generate_signals_fn(data, bp)
+
+            regime_dist = {}
+            if use_hmm:
+                from collections import Counter
+
+                from hmm_filter import HMMRegimeFilter
+
+                # Fit on the train window only; decode with the CAUSAL forward
+                # filter (regime at bar i uses bars <= i). Viterbi predict()
+                # would leak future bars into the test window.
+                try:
+                    regime_model = HMMRegimeFilter(n_components=3)
+                    regime_model.fit(data["close"][tr_lo:tr_hi])
+                    regimes = regime_model.filter_regimes(data["close"][:te_hi])
+                except Exception as e:
+                    # A dead filter must not silently block (or allow) trades.
+                    print(
+                        f"  [HMM] filter failed on segment {tr_lo}:{tr_hi} — "
+                        f"test window runs UNFILTERED: {e}"
+                    )
+                    regimes = None
+                    regime_dist = {"hmm_failed": True}
+
+                if regimes is not None:
+                    # Allow trading in any regime the optimizer actually saw
+                    # enough of during training. Blocking everything but the
+                    # single dominant regime punishes mixed train windows.
+                    train_counts = Counter(regimes[tr_lo:tr_hi])
+                    train_n = max(1, tr_hi - tr_lo)
+                    allowed = {
+                        r
+                        for r, c in train_counts.items()
+                        if c / train_n >= min_regime_share
+                    }
+                    blocked = 0
+                    for i in range(te_lo, te_hi):
+                        if regimes[i] not in allowed and sig["entry"][i]:
+                            sig["entry"][i] = 0
+                            blocked += 1
+
+                    regime_dist = dict(Counter(regimes[te_lo:te_hi]))
+                    regime_dist["allowed"] = sorted(allowed)
+                    regime_dist["blocked_entries"] = blocked
+
             res = run(data, sig, bp, te_lo, te_hi)
             m = metrics(res, bars_per_year)
             segments.append(
@@ -93,6 +139,7 @@ def walk_forward(
                     "train_range": (tr_lo, tr_hi),
                     "test_range": (te_lo, te_hi),
                     "metrics": m,
+                    "regime_dist": regime_dist,
                 }
             )
         start += test

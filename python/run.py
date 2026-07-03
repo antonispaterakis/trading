@@ -35,13 +35,24 @@ def fmt(m):
     )
 
 
-def base_params(risk, defaults):
+def base_params(risk, defaults, commission=0.0005):
     p = dict(defaults)
-    p.update(risk_pct=risk, commission=0.0005, slippage=0.0003, equity=10000.0)
+    p.update(risk_pct=risk, commission=commission, slippage=0.0003, equity=10000.0)
     return p
 
 
-def run_one(symbol, interval, bars, risk, mode, strategy_name):
+def run_one(
+    symbol,
+    interval,
+    bars,
+    risk,
+    mode,
+    strategy_name,
+    use_hmm=False,
+    hmm_share=0.15,
+    commission=0.0005,
+    maker=False,
+):
     data = fetch_klines(symbol, interval, bars, market_type="futures")
 
     # Fetch and align alternative data
@@ -65,7 +76,9 @@ def run_one(symbol, interval, bars, risk, mode, strategy_name):
     if strategy_name == "hybrid":
         from hybrid_strategy import DEFAULTS as HYBRID_DEFAULTS
 
-        p = base_params(risk, HYBRID_DEFAULTS)
+        p = base_params(risk, HYBRID_DEFAULTS, commission)
+        if maker:
+            p["maker_entry"] = True
 
         if mode == "backtest":
             # For backtest mode, train on first 80% and test on all
@@ -153,7 +166,9 @@ def run_one(symbol, interval, bars, risk, mode, strategy_name):
     generate_signals = getattr(mod, "generate_signals")
     PARAM_GRID = getattr(mod, "PARAM_GRID")
 
-    p = base_params(risk, DEFAULTS)
+    p = base_params(risk, DEFAULTS, commission)
+    if maker:
+        p["maker_entry"] = True
 
     if mode == "backtest":
         sig = generate_signals(data, p)
@@ -168,6 +183,8 @@ def run_one(symbol, interval, bars, risk, mode, strategy_name):
         generate_signals_fn=generate_signals,
         param_grid=PARAM_GRID,
         bars_per_year=bpy,
+        use_hmm=use_hmm,
+        min_regime_share=hmm_share,
     )
     if not segs:
         print("  Not enough data for walk-forward (need > train+test bars).")
@@ -178,10 +195,21 @@ def run_one(symbol, interval, bars, risk, mode, strategy_name):
         m = s["metrics"]
         comp *= 1 + m["return_pct"] / 100
         bp = s["params"]
+        rd = s.get("regime_dist", {})
         if strategy_name == "baseline":
             param_str = f"   [ema{bp.get('ema_len')} rsi{bp.get('rsi_len')} os{bp.get('oversold')} stop{bp.get('stop_atr')}]"
         else:
             param_str = f"   [bb{bp.get('bb_len')} adx{bp.get('adx_threshold')} tp{bp.get('tp_atr')} stop{bp.get('stop_atr')}]"
+
+        if rd.get("hmm_failed"):
+            param_str += " [HMM FAILED — unfiltered]"
+        elif "allowed" in rd:
+            param_str += (
+                f" [HMM allow={'/'.join(rd['allowed'])}"
+                f" test: {rd.get('Bull', 0)}Bull {rd.get('Bear', 0)}Bear"
+                f" {rd.get('Sideways', 0)}Side"
+                f" blocked={rd.get('blocked_entries', 0)}]"
+            )
 
         print(f"  seg{i + 1}: " + fmt(m) + param_str)
 
@@ -228,6 +256,29 @@ def main():
     ap.add_argument(
         "--portfolio", default="", help="comma-separated symbols for a diversified run"
     )
+    ap.add_argument(
+        "--hmm",
+        action="store_true",
+        help="use HMM regime filter to block trades in unmatched regimes",
+    )
+    ap.add_argument(
+        "--hmm-share",
+        type=float,
+        default=0.15,
+        help="min share of the train window a regime needs before the bot may trade it out of sample",
+    )
+    ap.add_argument(
+        "--commission",
+        type=float,
+        default=0.0005,
+        help="per-side commission (0.0005=taker default, 0.0002=maker sensitivity test)",
+    )
+    ap.add_argument(
+        "--maker",
+        action="store_true",
+        help="pessimistic post-only entries: limit at signal close, fills only "
+        "if next bar trades through it, maker fee on entry, exits stay taker",
+    )
     args = ap.parse_args()
 
     if args.portfolio:
@@ -235,7 +286,16 @@ def main():
         aggs = []
         for sym in symbols:
             a = run_one(
-                sym, args.interval, args.bars, args.risk, "walkforward", args.strategy
+                sym,
+                args.interval,
+                args.bars,
+                args.risk,
+                "walkforward",
+                args.strategy,
+                args.hmm,
+                args.hmm_share,
+                args.commission,
+                args.maker,
             )
             if a:
                 aggs.append(a["compounded_return"])
@@ -248,7 +308,16 @@ def main():
             )
     else:
         run_one(
-            args.symbol, args.interval, args.bars, args.risk, args.mode, args.strategy
+            args.symbol,
+            args.interval,
+            args.bars,
+            args.risk,
+            args.mode,
+            args.strategy,
+            args.hmm,
+            args.hmm_share,
+            args.commission,
+            args.maker,
         )
 
 

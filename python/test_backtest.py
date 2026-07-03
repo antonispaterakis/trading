@@ -86,5 +86,47 @@ def test_backtester():
     print("Backtester validation passed.")
 
 
+def test_maker_entry():
+    # Signal at bar 2 (close 110) places a limit at 110 for bar 3.
+    data = {
+        "time": [i * 3600 for i in range(6)],
+        "close": [100.0, 105.0, 110.0, 109.0, 104.5, 104.0],
+        "high": [101.0, 106.0, 111.0, 110.8, 109.5, 105.0],
+        "low": [99.0, 104.0, 108.0, 108.0, 104.0, 103.0],
+    }
+    signals = {
+        "entry": [0, 0, 1, 0, 0, 0],
+        "exit": [False] * 6,
+        "stop_dist": [None, None, 5.0, None, None, None],
+    }
+    params = {
+        "commission": 0.0005,
+        "slippage": 0.0003,
+        "risk_pct": 1.0,
+        "equity": 10000.0,
+        "maker_entry": True,
+        "maker_commission": 0.0002,
+    }
+
+    # Case A: bar 3 low (108) trades through the 110 limit -> filled at 110,
+    # stop 105 is hit at bar 4 (low 104) -> one losing stopped trade.
+    res = run(data, signals, params)
+    assert len(res["trades"]) == 1
+    t = res["trades"][0]
+    assert t["entry"] == 110.0 and t["i_in"] == 3
+    assert t["stopped"] and t["pnl"] < 0
+
+    # Case B: bar 3 never trades below the limit -> order cancelled, no trade.
+    data_b = dict(data)
+    data_b["low"] = [99.0, 104.0, 108.0, 110.5, 110.2, 110.1]
+    data_b["close"] = [100.0, 105.0, 110.0, 111.0, 111.5, 112.0]
+    data_b["high"] = [101.0, 106.0, 111.0, 112.0, 112.5, 113.0]
+    res_b = run(data_b, signals, params)
+    assert len(res_b["trades"]) == 0
+
+    print("Maker-entry fill model passed.")
+
+
 if __name__ == "__main__":
     test_backtester()
+    test_maker_entry()
