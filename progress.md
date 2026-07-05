@@ -210,3 +210,18 @@ Ranked by expected value, for the months while forward data accumulates:
 - `python study_temporal.py` / `study_validation.py [--hmm]` — the Phase 6 robustness harnesses.
 - `python directional.py SYM...` — the (rejected) directional RF harness, reusable when alt_history matures.
 - `python live_daemon.py [--collect-only|--paper-only]` — manual daemon run (idempotent).
+
+## Phase 8: Project Shelved (2026-07-06)
+
+Antonis decided to stop pursuing this project as of 2026-07-06, three days into the Phase 7 forward test.
+
+**What actually happened to the forward test:** `data_store/paper/log.txt` stopped advancing after `2026-07-03 04:27 UTC` — zero closed trades logged on either track from that point forward. No `data_store/cron.log` exists at all. Phase 7's own setup instructions pre-registered this exact failure mode ("macOS caveat in the script header: if `data_store/cron.log` shows 'Operation not permitted', grant cron Full Disk Access") — this isn't a surprise category of bug, it's the anticipated one, and it wasn't caught because the "check log.txt and cron.log on a cadence" step in the Operations Handoff never actually happened.
+
+**What this does and doesn't mean:** it does not mean Phases 1-6 were wrong. The lookahead-bias fixes, the causal HMM filter, the temporal-concentration and historical-validation gauntlet, and the honest conclusion that the alt-universe edge is weak-but-conditional (Phase 6) all stand as done, correct work regardless of what happens to the daemon. What's being shelved is the forward-test judgment step and everything downstream of it (live broker integration, real capital) — not a retraction of the research.
+
+**State at shelving:**
+- Config frozen exactly as designed, never touched (Hard Rule 1 held).
+- 2021-2024 and 2024-2026 windows remain correctly marked as spent — do not reuse them if this is ever revisited.
+- If this project is picked back up later: the daemon config, ledger format, and pre-registered judgment criteria in Phase 7 are all still valid and don't need redesigning — only the cron/TCC permission issue needs fixing and the forward-test clock needs restarting from a fresh anchor (the old 2026-07-03 anchor's data is unreliable and shouldn't be spliced with new data).
+
+Not being actively maintained, restarted, or debugged going forward — see root NOW.md / DECISIONS.md (2026-07-06).
