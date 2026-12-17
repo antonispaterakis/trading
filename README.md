@@ -1,11 +1,10 @@
 # HonestEdge: AI Crypto Backtester
 
-A highly rigorous, "honest" algorithmic trading engine designed to eliminate lookahead bias and mine Alternative Data for structural market inefficiencies.
+An experimental crypto backtester for comparing strategies with walk-forward evaluation.
 
-## Results Up Front
-Traditional generic indicators (RSI, ADX, MACD) are losing their edge in modern crypto markets. When stripped of lookahead bias and subjected to strict Walk-Forward Out-Of-Sample testing, basic indicator strategies regress to flat or negative expectancy.
+## What the experiment found
 
-However, our AI Random Forest regime classifier has uncovered that **structural leverage imbalances are highly predictive**. 
+The table below reports feature importance from one model run. Importance is not evidence that a feature predicts future returns, and backtest results are not live performance.
 
 **Top Predictive Features (15m Timeframe):**
 | Rank | Feature | Importance | Description |
